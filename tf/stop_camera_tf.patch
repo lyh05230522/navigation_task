@@ -1,0 +1,11 @@
+--- tf/simulation_robot.before.sdf.xmacro	2026-12-28 21:52:35.048291848 -0800
++++ tf/simulation_robot.after.sdf.xmacro	2026-12-28 22:09:58.253638675 -0800
+@@ -30,7 +30,7 @@
+              表现为点云与场地不贴合（"点云歪了"）。-->
+         <xmacro_block name="livox" prefix="front_" parent="chassis" pose="0.16 0.0 0.18 ${pi/6} 0.0 0" update_rate="5" samples="375"/>
+         <!--industrial camera-->
+-        <xmacro_block name="industrial_camera" prefix="front_" parent="gimbal_pitch" pose="0.1 0 0.045 0 0 0" update_rate="5" horizontal_fov="1" width="320" height="240"/>
++        <!-- <xmacro_block name="industrial_camera" prefix="front_" parent="gimbal_pitch" pose="0.1 0 0.045 0 0 0" update_rate="5" horizontal_fov="1" width="320" height="240"/> -->
+ 
+         <!--plugins-->
+         https://github.com/gazebosim/gz-sim/blob/ign-gazebo6/src/systems

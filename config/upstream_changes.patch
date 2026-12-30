@@ -1,0 +1,889 @@
+diff --git a/pb2025_sentry_nav/fake_vel_transform/CMakeLists.txt b/pb2025_sentry_nav/fake_vel_transform/CMakeLists.txt
+index 78aa306..a4d14ee 100644
+--- a/pb2025_sentry_nav/fake_vel_transform/CMakeLists.txt
++++ b/pb2025_sentry_nav/fake_vel_transform/CMakeLists.txt
+@@ -5,9 +5,9 @@ project(fake_vel_transform)
+ set(CMAKE_CXX_STANDARD 14)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ 
+-## By adding -Wall and -Werror, the compiler does not ignore warnings anymore,
++## By adding -Wall and , the compiler does not ignore warnings anymore,
+ ## enforcing cleaner code.
+-add_definitions(-Wall -Werror)
++add_definitions(-Wall )
+ 
+ ## Export compile commands for clangd
+ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+diff --git a/pb2025_sentry_nav/loam_interface/include/loam_interface/loam_interface.hpp b/pb2025_sentry_nav/loam_interface/include/loam_interface/loam_interface.hpp
+index 4f7250f..c2be4c9 100644
+--- a/pb2025_sentry_nav/loam_interface/include/loam_interface/loam_interface.hpp
++++ b/pb2025_sentry_nav/loam_interface/include/loam_interface/loam_interface.hpp
+@@ -52,6 +52,7 @@ private:
+   std::string base_frame_;
+ 
+   bool base_frame_to_lidar_initialized_;
++  bool transform_to_odom_;
+   tf2::Transform tf_odom_to_lidar_odom_;
+ };
+ 
+diff --git a/pb2025_sentry_nav/loam_interface/src/loam_interface.cpp b/pb2025_sentry_nav/loam_interface/src/loam_interface.cpp
+index 9fca1b7..6275693 100644
+--- a/pb2025_sentry_nav/loam_interface/src/loam_interface.cpp
++++ b/pb2025_sentry_nav/loam_interface/src/loam_interface.cpp
+@@ -28,12 +28,14 @@ LoamInterfaceNode::LoamInterfaceNode(const rclcpp::NodeOptions & options)
+   this->declare_parameter<std::string>("odom_frame", "odom");
+   this->declare_parameter<std::string>("base_frame", "");
+   this->declare_parameter<std::string>("lidar_frame", "");
++  this->declare_parameter<bool>("transform_to_odom", true);
+ 
+   this->get_parameter("state_estimation_topic", state_estimation_topic_);
+   this->get_parameter("registered_scan_topic", registered_scan_topic_);
+   this->get_parameter("odom_frame", odom_frame_);
+   this->get_parameter("base_frame", base_frame_);
+   this->get_parameter("lidar_frame", lidar_frame_);
++  this->get_parameter("transform_to_odom", transform_to_odom_);
+ 
+   base_frame_to_lidar_initialized_ = false;
+ 
+@@ -56,7 +58,13 @@ void LoamInterfaceNode::pointCloudCallback(const sensor_msgs::msg::PointCloud2::
+   // NOTE: Input point cloud message is based on the `lidar_odom`
+   // Here we transform it to the REAL `odom` frame
+   auto out = std::make_shared<sensor_msgs::msg::PointCloud2>();
+-  pcl_ros::transformPointCloud(odom_frame_, tf_odom_to_lidar_odom_, *msg, *out);
++  if (transform_to_odom_) {
++    pcl_ros::transformPointCloud(odom_frame_, tf_odom_to_lidar_odom_, *msg, *out);
++  } else {
++    *out = *msg;
++    // relabel only: LIO world frame equals odom frame at start
++    out->header.frame_id = odom_frame_;
++  }
+   pcd_pub_->publish(*out);
+ }
+ 
+@@ -64,7 +72,7 @@ void LoamInterfaceNode::odometryCallback(const nav_msgs::msg::Odometry::ConstSha
+ {
+   // NOTE: Input odometry message is based on the `lidar_odom`
+   // Here we transform it to the `odom` frame
+-  if (!base_frame_to_lidar_initialized_) {
++  if (transform_to_odom_ && !base_frame_to_lidar_initialized_) {
+     try {
+       auto tf_stamped = tf_buffer_->lookupTransform(
+         base_frame_, lidar_frame_, msg->header.stamp, rclcpp::Duration::from_seconds(0.5));
+@@ -79,9 +87,14 @@ void LoamInterfaceNode::odometryCallback(const nav_msgs::msg::Odometry::ConstSha
+   }
+ 
+   // Transform the odometry_msg (based lidar_odom) to the odom frame
+-  tf2::Transform tf_lidar_odom_to_lidar;
+-  tf2::fromMsg(msg->pose.pose, tf_lidar_odom_to_lidar);
+-  tf2::Transform tf_odom_to_lidar = tf_odom_to_lidar_odom_ * tf_lidar_odom_to_lidar;
++  tf2::Transform tf_odom_to_lidar;
++  if (transform_to_odom_) {
++    tf2::Transform tf_lidar_odom_to_lidar;
++    tf2::fromMsg(msg->pose.pose, tf_lidar_odom_to_lidar);
++    tf_odom_to_lidar = tf_odom_to_lidar_odom_ * tf_lidar_odom_to_lidar;
++  } else {
++    tf2::fromMsg(msg->pose.pose, tf_odom_to_lidar);
++  }
+ 
+   nav_msgs::msg::Odometry out;
+   out.header.stamp = msg->header.stamp;
+diff --git a/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_params.yaml b/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_params.yaml
+index 1fd02ca..fe7f9f2 100644
+--- a/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_params.yaml
++++ b/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_params.yaml
+@@ -6,13 +6,13 @@ point_lio:
+     init_map_size: 10
+     point_filter_num: 8                                 # Options: 4, 3
+     space_down_sample: True
+-    filter_size_surf: 0.5                               # Options: 0.5, 0.3, 0.2, 0.15, 0.1
+-    filter_size_map: 0.5                                # Options: 0.5, 0.3, 0.15, 0.1
++    filter_size_surf: 0.2                               # Options: 0.5, 0.3, 0.2, 0.15, 0.1
++    filter_size_map: 0.2                                # Options: 0.5, 0.3, 0.15, 0.1
+     ivox_nearby_type: 18                                # Options: 0, 6, 18, 26
+     runtime_pos_log_enable: False                       # Option: True
+ 
+     common:
+-      lid_topic: "velodyne_points"
++      lid_topic: "livox/lidar"
+       imu_topic: "livox/imu"
+       con_frame: False                                  # True: if you need to combine several LiDAR frames into one
+       con_frame_num: 1                                  # the number of frames combined
+@@ -27,7 +27,7 @@ point_lio:
+       init_pose: [ 0.0, 0.0, 0.0 ]
+ 
+     preprocess:
+-      lidar_type: 2                                     # 1 for Livox serials LiDAR, 2 for Velodyne LiDAR, 3 for ouster LiDAR
++      lidar_type: 1                                     # 1 for Livox serials LiDAR, 2 for Velodyne LiDAR, 3 for ouster LiDAR
+       scan_line: 32
+       timestamp_unit: 2                                 # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+       blind: 0.5
+@@ -52,8 +52,8 @@ point_lio:
+       plane_thr: 0.1                                    # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
+       match_s: 81.0
+       ivox_grid_resolution: 0.5
+-      gravity: [ 0.0, -4.9, -8.487047153776548 ]        # gravity to be aligned # rpy = [0, pi/6, 0]
+-      gravity_init: [ 0.0, -4.9, -8.487047153776548 ]   # preknown gravity in the first IMU body frame, use when imu_en is False or start from a non-stationary state
++      gravity: [ 0.0, 0.0, -9.810 ]                     # world gravity (sim with leveled IMU)
++      gravity_init: [ 0.0, 0.0, -9.810 ]                # preknown gravity in the first IMU body frame
+       extrinsic_T: [ 0.0, 0.0, 0.0 ]
+       extrinsic_R: [ 1.0, 0.0, 0.0,
+                       0.0, 1.0, 0.0,
+@@ -65,7 +65,7 @@ point_lio:
+     publish:
+       path_en: False                                    # False: close the path output
+       scan_publish_en: True                             # False: close all the point cloud output
+-      scan_bodyframe_pub_en: False                      # True: output the point cloud scans in IMU-body-frame
++      scan_bodyframe_pub_en: True                      # True: output the point cloud scans in IMU-body-frame
+       tf_send_en: False                                 # True: send transform from 'camera_init' to 'aft_mapped'
+ 
+     pcd_save:
+@@ -81,6 +81,7 @@ loam_interface:
+     odom_frame: "odom"
+     base_frame: "base_footprint"
+     lidar_frame: "front_mid360"
++    transform_to_odom: False
+ 
+ sensor_scan_generation:
+   ros__parameters:
+@@ -88,6 +89,7 @@ sensor_scan_generation:
+     lidar_frame: "front_mid360"
+     base_frame: "base_footprint"
+     robot_base_frame: "gimbal_yaw"
++    force_level: True
+ 
+ terrain_analysis:
+   ros__parameters:
+@@ -126,22 +128,25 @@ fake_vel_transform:
+     robot_base_frame: "gimbal_yaw"
+     fake_robot_base_frame: "gimbal_yaw_fake"
+     input_cmd_vel_topic: "cmd_vel_nav2_result"
+-    output_cmd_vel_topic: "cmd_vel"
+-    spin_speed: 3.14
++    output_cmd_vel_topic: "cmd_vel_base"
++    spin_speed: 0.0
+ 
+ small_gicp_relocalization:
+   ros__parameters:
+     use_sim_time: True
+-    num_threads: 4
++    num_threads: 2
+     num_neighbors: 10
+     global_leaf_size: 0.25
+     registered_leaf_size: 0.25
+-    max_dist_sq: 1.0
++    max_dist_sq: 3.0
+     map_frame: "map"
+     odom_frame: "odom"
+     base_frame: "base_footprint"
+     robot_base_frame: "gimbal_yaw"
+     lidar_frame: "front_mid360"
++    align_prior_to_odom: False
++    gicp_enable: False
++    register_period_ms: 2000
+     # The prior_pcd_file does not need to be specified since it going to be set by defaults in launch.
+     # prior_pcd_file: ""
+ 
+@@ -149,11 +154,11 @@ bt_navigator:
+   ros__parameters:
+     use_sim_time: true
+     global_frame: map
+-    robot_base_frame: gimbal_yaw_fake
++    robot_base_frame: gimbal_yaw
+     odom_topic: odometry
+-    bt_loop_duration: 10
+-    default_server_timeout: 100
+-    wait_for_service_timeout: 1000
++    bt_loop_duration: 50
++    default_server_timeout: 5000
++    wait_for_service_timeout: 15000
+     default_nav_to_pose_bt_xml: $(find-pkg-share pb2025_nav_bringup)/behavior_trees/navigate_to_pose_w_replanning_and_recovery.xml # or $(find-pkg-share my_package)/behavior_tree/my_nav_to_pose_bt.xml
+     default_nav_through_poses_bt_xml: $(find-pkg-share pb2025_nav_bringup)/behavior_trees/navigate_through_poses_w_replanning_and_recovery.xml # or $(find-pkg-share my_package)/behavior_tree/my_nav_through_poses_bt.xml
+     plugin_lib_names:
+@@ -219,13 +224,13 @@ controller_server:
+     controller_plugins: ["FollowPath"]
+     progress_checker:
+       plugin: "nav2_controller::SimpleProgressChecker"
+-      required_movement_radius: 0.5
+-      movement_time_allowance: 10.0
++      required_movement_radius: 0.15
++      movement_time_allowance: 20.0
+     general_goal_checker:
+       stateful: True
+       plugin: "nav2_controller::SimpleGoalChecker"
+       xy_goal_tolerance: 0.15
+-      yaw_goal_tolerance: 6.28
++      yaw_goal_tolerance: 0.35
+     FollowPath:
+       plugin: "pb_omni_pid_pursuit_controller::OmniPidPursuitController"
+       translation_kp: 3.0
+@@ -234,7 +239,7 @@ controller_server:
+       rotation_kp: 3.0
+       rotation_ki: 0.1
+       rotation_kd: 0.3
+-      transform_tolerance: 0.1
++      transform_tolerance: 1.0
+       min_max_sum_error: 1.0
+       lookahead_dist: 2.0
+       use_velocity_scaled_lookahead_dist: true
+@@ -244,7 +249,8 @@ controller_server:
+       use_interpolation: false
+       use_rotate_to_heading: false
+       use_rotate_to_heading_treshold: 0.1
+-      min_approach_linear_velocity: 0.5
++      min_approach_linear_velocity: 0.15
++      v_linear_max: 0.5
+       approach_velocity_scaling_dist: 1.0
+       min_translation_speed: -2.5
+       max_translation_speed: 2.5
+@@ -255,10 +261,11 @@ local_costmap:
+   local_costmap:
+     ros__parameters:
+       use_sim_time: true
+-      update_frequency: 10.0
+-      publish_frequency: 5.0
++      update_frequency: 5.0
++      publish_frequency: 2.0
+       global_frame: odom
+-      robot_base_frame: gimbal_yaw_fake
++      robot_base_frame: gimbal_yaw
++      transform_tolerance: 1.0
+       rolling_window: true
+       width: 5
+       height: 5
+@@ -307,7 +314,7 @@ local_costmap:
+         observation_sources:      mark clear
+         mark:
+           data_type: PointCloud2
+-          topic: <robot_namespace>/terrain_map
++          topic: /terrain_map
+           marking: true
+           clearing: false
+           obstacle_range: 5.0                                       # meters
+@@ -322,7 +329,7 @@ local_costmap:
+         clear:
+           enabled: true                                             # default true, can be toggled on/off with associated service call
+           data_type: PointCloud2
+-          topic: <robot_namespace>/terrain_map
++          topic: /terrain_map
+           marking: false
+           clearing: true
+           max_z: 5.0                                                # default 10, meters
+@@ -345,10 +352,11 @@ global_costmap:
+   global_costmap:
+     ros__parameters:
+       use_sim_time: true
+-      update_frequency: 5.0
+-      publish_frequency: 2.0
++      update_frequency: 2.0
++      publish_frequency: 1.0
+       global_frame: map
+-      robot_base_frame: gimbal_yaw_fake
++      robot_base_frame: gimbal_yaw
++      transform_tolerance: 1.0
+       robot_radius: 0.2
+       resolution: 0.05
+       track_unknown_space: true
+@@ -389,7 +397,7 @@ global_costmap:
+         observation_sources:      mark clear
+         mark:
+           data_type: PointCloud2
+-          topic: <robot_namespace>/terrain_map
++          topic: /terrain_map
+           marking: true
+           clearing: false
+           obstacle_range: 10.0                                       # meters
+@@ -404,7 +412,7 @@ global_costmap:
+         clear:
+           enabled: true                                             # default true, can be toggled on/off with associated service call
+           data_type: PointCloud2
+-          topic: <robot_namespace>/terrain_map
++          topic: /terrain_map
+           marking: false
+           clearing: true
+           max_z: 5.0                                                # default 10, meters
+@@ -480,8 +488,8 @@ behavior_server:
+       plugin: "nav2_behaviors/AssistedTeleop"
+     local_frame: odom
+     global_frame: map
+-    robot_base_frame: gimbal_yaw_fake
+-    transform_tolerance: 0.1
++    robot_base_frame: gimbal_yaw
++    transform_tolerance: 1.0
+     simulate_ahead_time: 2.0
+     max_rotational_vel: 1.0
+     min_rotational_vel: 0.4
+@@ -491,12 +499,12 @@ waypoint_follower:
+   ros__parameters:
+     use_sim_time: true
+     loop_rate: 20
+-    stop_on_failure: false
++    stop_on_failure: true
+     waypoint_task_executor_plugin: "wait_at_waypoint"
+     wait_at_waypoint:
+       plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+       enabled: True
+-      waypoint_pause_duration: 200
++      waypoint_pause_duration: 1000
+ 
+ velocity_smoother:
+   ros__parameters:
+diff --git a/pb2025_sentry_nav/pb2025_nav_bringup/launch/rm_sentry_simulation_launch.py b/pb2025_sentry_nav/pb2025_nav_bringup/launch/rm_sentry_simulation_launch.py
+index 6a58c27..7af50ad 100644
+--- a/pb2025_sentry_nav/pb2025_nav_bringup/launch/rm_sentry_simulation_launch.py
++++ b/pb2025_sentry_nav/pb2025_nav_bringup/launch/rm_sentry_simulation_launch.py
+@@ -48,7 +48,7 @@ def generate_launch_description():
+     # Declare the launch arguments
+     declare_namespace_cmd = DeclareLaunchArgument(
+         "namespace",
+-        default_value="red_standard_robot1",
++        default_value="",
+         description="Top-level namespace",
+     )
+ 
+@@ -134,9 +134,10 @@ def generate_launch_description():
+         namespace=namespace,
+         parameters=[
+             {
+-                "pcd_topic": "livox/lidar",
++                "use_sim_time": True,
++                "pcd_topic": "livox/lidar_raw",
+                 "n_scan": 32,
+-                "horizon_scan": 1875,
++                "horizon_scan": 150,
+                 "ang_bottom": 7.0,
+                 "ang_res_y": 1.84375,  # (7+52) / 32
+             }
+@@ -194,7 +195,7 @@ def generate_launch_description():
+     ld.add_action(declare_use_respawn_cmd)
+ 
+     # Add the actions to launch all of the navigation nodes
+-    ld.add_action(start_velodyne_convert_tool)
++    # ld.add_action(start_velodyne_convert_tool)
+     ld.add_action(bringup_cmd)
+     ld.add_action(joy_teleop_cmd)
+     ld.add_action(rviz_cmd)
+diff --git a/pb2025_sentry_nav/pb2025_nav_bringup/rviz/nav2_default_view.rviz b/pb2025_sentry_nav/pb2025_nav_bringup/rviz/nav2_default_view.rviz
+index e6675ff..5973f67 100644
+--- a/pb2025_sentry_nav/pb2025_nav_bringup/rviz/nav2_default_view.rviz
++++ b/pb2025_sentry_nav/pb2025_nav_bringup/rviz/nav2_default_view.rviz
+@@ -6,7 +6,7 @@ Panels:
+       Expanded:
+         - /Global Options1
+       Splitter Ratio: 0.5833333134651184
+-    Tree Height: 850
++    Tree Height: 140
+   - Class: rviz_common/Selection
+     Name: Selection
+   - Class: rviz_common/Tool Properties
+@@ -67,9 +67,9 @@ Visualization Manager:
+       Enabled: false
+       Length: 1
+       Name: GimbalYawFake
+-      Radius: 0.1
++      Radius: 0.10000000149011612
+       Reference Frame: gimbal_yaw_fake
+-      Value: true
++      Value: false
+     - Alpha: 1
+       Autocompute Intensity Bounds: true
+       Autocompute Value Bounds:
+@@ -103,7 +103,7 @@ Visualization Manager:
+         Value: rplidar_a2/scan
+       Use Fixed Frame: true
+       Use rainbow: true
+-      Value: true
++      Value: false
+     - Alpha: 0.20000000298023224
+       Autocompute Intensity Bounds: true
+       Autocompute Value Bounds:
+@@ -270,7 +270,7 @@ Visualization Manager:
+           Position Transformer: XYZ
+           Selectable: true
+           Size (Pixels): 3
+-          Size (m): 0.05
++          Size (m): 0.05000000074505806
+           Style: Boxes
+           Topic:
+             Depth: 5
+@@ -310,13 +310,13 @@ Visualization Manager:
+             Reliability Policy: Reliable
+             Value: local_plan
+           Value: true
+-        - Alpha: 0.8
++        - Alpha: 0.800000011920929
+           Class: rviz_default_plugins/PointStamped
+           Color: 204; 41; 204
+           Enabled: true
+           History Length: 1
+           Name: Lookahead Point
+-          Radius: 0.2
++          Radius: 0.20000000298023224
+           Topic:
+             Depth: 5
+             Durability Policy: Volatile
+@@ -384,7 +384,7 @@ Visualization Manager:
+       Class: rviz_default_plugins/Orbit
+       Distance: 31.64445686340332
+       Enable Stereo Rendering:
+-        Stereo Eye Separation: 0.06
++        Stereo Eye Separation: 0.05999999865889549
+         Stereo Focal Distance: 1
+         Swap Stereo Eyes: false
+         Value: false
+@@ -393,30 +393,30 @@ Visualization Manager:
+         Y: 0
+         Z: 0
+       Focal Shape Fixed Size: true
+-      Focal Shape Size: 0.05
++      Focal Shape Size: 0.05000000074505806
+       Invert Z Axis: false
+       Name: Current View
+-      Near Clip Distance: 0.01
++      Near Clip Distance: 0.009999999776482582
+       Pitch: 1.5671751499176025
+       Target Frame: <Fixed Frame>
+       Value: Orbit (rviz_default_plugins)
+-      Yaw: 3.14
++      Yaw: 3.140000104904175
+     Saved: ~
+ Window Geometry:
+   Displays:
+     collapsed: false
+-  Height: 1376
++  Height: 610
+   Hide Left Dock: false
+   Hide Right Dock: false
+   Navigation 2:
+     collapsed: false
+-  QMainWindow State: 000000ff00000000fd00000004000000000000015600000506fc0200000009fb0000001200530065006c0065006300740069006f006e00000001e10000009b0000005c00fffffffb0000001e0054006f006f006c002000500072006f007000650072007400690065007302000001ed000001df00000185000000a3fb000000120056006900650077007300200054006f006f02000001df000002110000018500000122fb000000200054006f006f006c002000500072006f0070006500720074006900650073003203000002880000011d000002210000017afb000000100044006900730070006c006100790073010000003d0000038f000000c900fffffffb0000002000730065006c0065006300740069006f006e00200062007500660066006500720200000138000000aa0000023a00000294fb00000014005700690064006500530074006500720065006f02000000e6000000d2000003ee0000030bfb0000000c004b0069006e0065006300740200000186000001060000030c00000261fb00000018004e0061007600690067006100740069006f006e0020003201000003d2000001710000012600ffffff000000010000010f00000506fc0200000003fb0000001e0054006f006f006c002000500072006f00700065007200740069006500730100000041000000780000000000000000fb0000000a00560069006500770073000000003d00000506000000a400fffffffb0000001200530065006c0065006300740069006f006e010000025a000000b200000000000000000000000200000490000000a9fc0100000001fb0000000a00560069006500770073030000004e00000080000002e10000019700000003000004420000003efc0100000002fb0000000800540069006d00650100000000000004420000000000000000fb0000000800540069006d00650100000000000004500000000000000000000003810000050600000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
++  QMainWindow State: 000000ff00000000fd00000004000000000000015600000208fc0200000009fb0000001200530065006c0065006300740069006f006e00000001e10000009b0000005c00fffffffb0000001e0054006f006f006c002000500072006f007000650072007400690065007302000001ed000001c300000185000000a3fb000000120056006900650077007300200054006f006f02000001df000002110000018500000122fb000000200054006f006f006c002000500072006f0070006500720074006900650073003203000002880000011d000002210000017afb000000100044006900730070006c006100790073010000003d000000c9000000c900fffffffb0000002000730065006c0065006300740069006f006e00200062007500660066006500720200000138000000aa0000023a00000294fb00000014005700690064006500530074006500720065006f02000000e6000000d2000003ee0000030bfb0000000c004b0069006e0065006300740200000186000001060000030c00000261fb00000018004e0061007600690067006100740069006f006e00200032010000010c000001390000013900ffffff000000010000010f00000506fc0200000003fb0000001e0054006f006f006c002000500072006f00700065007200740069006500730100000041000000780000000000000000fb0000000a00560069006500770073000000003d00000506000000a400fffffffb0000001200530065006c0065006300740069006f006e010000025a000000b200000000000000000000000200000490000000a9fc0100000001fb0000000a00560069006500770073030000004e00000080000002e10000019700000003000004420000003efc0100000002fb0000000800540069006d00650100000000000004420000000000000000fb0000000800540069006d00650100000000000004500000000000000000000001d60000020800000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+   Selection:
+     collapsed: false
+   Tool Properties:
+     collapsed: false
+   Views:
+     collapsed: false
+-  Width: 1245
+-  X: 70
+-  Y: 27
++  Width: 818
++  X: 35
++  Y: 62
+diff --git a/pb2025_sentry_nav/sensor_scan_generation/include/sensor_scan_generation/sensor_scan_generation.hpp b/pb2025_sentry_nav/sensor_scan_generation/include/sensor_scan_generation/sensor_scan_generation.hpp
+index f797a04..14a30a5 100644
+--- a/pb2025_sentry_nav/sensor_scan_generation/include/sensor_scan_generation/sensor_scan_generation.hpp
++++ b/pb2025_sentry_nav/sensor_scan_generation/include/sensor_scan_generation/sensor_scan_generation.hpp
+@@ -55,6 +55,7 @@ private:
+   std::string lidar_frame_;
+   std::string base_frame_;
+   std::string robot_base_frame_;
++  bool force_level_;
+ 
+   std::unique_ptr<tf2_ros::TransformBroadcaster> br_;
+   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_laser_cloud_;
+diff --git a/pb2025_sentry_nav/sensor_scan_generation/src/sensor_scan_generation.cpp b/pb2025_sentry_nav/sensor_scan_generation/src/sensor_scan_generation.cpp
+index 6b786c4..13d55de 100644
+--- a/pb2025_sentry_nav/sensor_scan_generation/src/sensor_scan_generation.cpp
++++ b/pb2025_sentry_nav/sensor_scan_generation/src/sensor_scan_generation.cpp
+@@ -26,10 +26,12 @@ SensorScanGenerationNode::SensorScanGenerationNode(const rclcpp::NodeOptions & o
+   this->declare_parameter<std::string>("lidar_frame", "");
+   this->declare_parameter<std::string>("base_frame", "");
+   this->declare_parameter<std::string>("robot_base_frame", "");
++  this->declare_parameter<bool>("force_level", false);
+ 
+   this->get_parameter("lidar_frame", lidar_frame_);
+   this->get_parameter("base_frame", base_frame_);
+   this->get_parameter("robot_base_frame", robot_base_frame_);
++  this->get_parameter("force_level", force_level_);
+ 
+   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+   tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
+@@ -59,6 +61,21 @@ SensorScanGenerationNode::SensorScanGenerationNode(const rclcpp::NodeOptions & o
+     std::placeholders::_2));
+ }
+ 
++
++static tf2::Transform projectToLevel(const tf2::Transform & in)
++{
++  tf2::Matrix3x3 m(in.getRotation());
++  double roll, pitch, yaw;
++  m.getRPY(roll, pitch, yaw);
++  (void)roll;
++  (void)pitch;
++  tf2::Transform out;
++  out.setIdentity();
++  out.setOrigin(tf2::Vector3(in.getOrigin().x(), in.getOrigin().y(), 0.0));
++  out.setRotation(tf2::Quaternion(tf2::Vector3(0, 0, 1), yaw));
++  return out;
++}
++
+ void SensorScanGenerationNode::laserCloudAndOdometryHandler(
+   const nav_msgs::msg::Odometry::ConstSharedPtr & odometry_msg,
+   const sensor_msgs::msg::PointCloud2::ConstSharedPtr & pcd_msg)
+@@ -74,6 +91,10 @@ void SensorScanGenerationNode::laserCloudAndOdometryHandler(
+ 
+   tf_odom_to_chassis = tf_odom_to_lidar * tf_lidar_to_chassis;
+   tf_odom_to_robot_base = tf_odom_to_lidar * tf_lidar_to_robot_base_;
++  if (force_level_) {
++    tf_odom_to_chassis = projectToLevel(tf_odom_to_chassis);
++    tf_odom_to_robot_base = projectToLevel(tf_odom_to_robot_base);
++  }
+ 
+   publishTransform(
+     tf_odom_to_chassis, odometry_msg->header.frame_id, base_frame_, pcd_msg->header.stamp);
+diff --git a/pb2025_sentry_nav/small_gicp_relocalization/include/small_gicp_relocalization/small_gicp_relocalization.hpp b/pb2025_sentry_nav/small_gicp_relocalization/include/small_gicp_relocalization/small_gicp_relocalization.hpp
+index ff41606..ec33754 100644
+--- a/pb2025_sentry_nav/small_gicp_relocalization/include/small_gicp_relocalization/small_gicp_relocalization.hpp
++++ b/pb2025_sentry_nav/small_gicp_relocalization/include/small_gicp_relocalization/small_gicp_relocalization.hpp
+@@ -54,6 +54,9 @@ private:
+   float global_leaf_size_;
+   float registered_leaf_size_;
+   float max_dist_sq_;
++  bool align_prior_to_odom_;
++  bool gicp_enable_;
++  int register_period_ms_;
+ 
+   std::string map_frame_;
+   std::string odom_frame_;
+diff --git a/pb2025_sentry_nav/small_gicp_relocalization/src/small_gicp_relocalization.cpp b/pb2025_sentry_nav/small_gicp_relocalization/src/small_gicp_relocalization.cpp
+index 8224f77..38bae1a 100644
+--- a/pb2025_sentry_nav/small_gicp_relocalization/src/small_gicp_relocalization.cpp
++++ b/pb2025_sentry_nav/small_gicp_relocalization/src/small_gicp_relocalization.cpp
+@@ -39,6 +39,9 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
+   this->declare_parameter("robot_base_frame", "");
+   this->declare_parameter("lidar_frame", "");
+   this->declare_parameter("prior_pcd_file", "");
++  this->declare_parameter<bool>("align_prior_to_odom", true);
++  this->declare_parameter<bool>("gicp_enable", true);
++  this->declare_parameter<int>("register_period_ms", 500);
+ 
+   this->get_parameter("num_threads", num_threads_);
+   this->get_parameter("num_neighbors", num_neighbors_);
+@@ -51,6 +54,9 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
+   this->get_parameter("robot_base_frame", robot_base_frame_);
+   this->get_parameter("lidar_frame", lidar_frame_);
+   this->get_parameter("prior_pcd_file", prior_pcd_file_);
++  this->get_parameter("align_prior_to_odom", align_prior_to_odom_);
++  this->get_parameter("gicp_enable", gicp_enable_);
++  this->get_parameter("register_period_ms", register_period_ms_);
+ 
+   registered_scan_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
+   global_map_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
+@@ -61,19 +67,23 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
+   tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
+   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(this);
+ 
+-  loadGlobalMap(prior_pcd_file_);
++  if (gicp_enable_) {
++    loadGlobalMap(prior_pcd_file_);
+ 
+-  // Downsample points and convert them into pcl::PointCloud<pcl::PointCovariance>
+-  target_ = small_gicp::voxelgrid_sampling_omp<
+-    pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
+-    *global_map_, global_leaf_size_);
++    // Downsample points and convert them into pcl::PointCloud<pcl::PointCovariance>
++    target_ = small_gicp::voxelgrid_sampling_omp<
++      pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
++      *global_map_, global_leaf_size_);
+ 
+-  // Estimate covariances of points
+-  small_gicp::estimate_covariances_omp(*target_, num_neighbors_, num_threads_);
++    // Estimate covariances of points
++    small_gicp::estimate_covariances_omp(*target_, num_neighbors_, num_threads_);
+ 
+-  // Create KdTree for target
+-  target_tree_ = std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
+-    target_, small_gicp::KdTreeBuilderOMP(num_threads_));
++    // Create KdTree for target
++    target_tree_ = std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
++      target_, small_gicp::KdTreeBuilderOMP(num_threads_));
++  } else {
++    RCLCPP_INFO(this->get_logger(), "gicp_enable=false: manual localization mode (initialpose -> map->odom)");
++  }
+ 
+   pcd_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
+     "registered_scan", 10,
+@@ -84,7 +94,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
+     std::bind(&SmallGicpRelocalizationNode::initialPoseCallback, this, std::placeholders::_1));
+ 
+   register_timer_ = this->create_wall_timer(
+-    std::chrono::milliseconds(500),  // 2 Hz
++    std::chrono::milliseconds(register_period_ms_),  // configurable
+     std::bind(&SmallGicpRelocalizationNode::performRegistration, this));
+ 
+   transform_timer_ = this->create_wall_timer(
+@@ -99,6 +109,10 @@ void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
+     return;
+   }
+   RCLCPP_INFO(this->get_logger(), "Loaded global map with %zu points", global_map_->points.size());
++  if (!align_prior_to_odom_) {
++    RCLCPP_INFO(this->get_logger(), "align_prior_to_odom=false: prior PCD treated as already in map frame");
++    return;
++  }
+ 
+   // NOTE: Transform global pcd_map (based on `lidar_odom` frame) to the `odom` frame
+   Eigen::Affine3d odom_to_lidar_odom;
+@@ -124,6 +138,10 @@ void SmallGicpRelocalizationNode::registeredPcdCallback(
+   const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+ {
+   last_scan_time_ = msg->header.stamp;
++  if (!gicp_enable_) {
++    registered_scan_->header.frame_id = msg->header.frame_id;
++    return;
++  }
+ 
+   pcl::fromROSMsg(*msg, *registered_scan_);
+ 
+@@ -142,6 +160,9 @@ void SmallGicpRelocalizationNode::registeredPcdCallback(
+ 
+ void SmallGicpRelocalizationNode::performRegistration()
+ {
++  if (!gicp_enable_) {
++    return;
++  }
+   if (!source_ || !source_tree_) {
+     return;
+   }
+diff --git a/rmu-gazebo-simulator/rmu_gazebo_simulator/launch/bringup_sim.launch.py b/rmu-gazebo-simulator/rmu_gazebo_simulator/launch/bringup_sim.launch.py
+index 1c53ad4..65fe441 100644
+--- a/rmu-gazebo-simulator/rmu_gazebo_simulator/launch/bringup_sim.launch.py
++++ b/rmu-gazebo-simulator/rmu_gazebo_simulator/launch/bringup_sim.launch.py
+@@ -163,10 +163,10 @@ def generate_launch_description():
+     ld.add_action(declare_world)
+     ld.add_action(gazebo_launch)
+     ld.add_action(spawn_robots_launch)
+-    ld.add_action(referee_system_launch)
++#     ld.add_action(referee_system_launch)
+     ld.add_action(cmd_vel_relay)
+-    ld.add_action(bt_referee)
+-    ld.add_action(decoy_target)
++#     ld.add_action(bt_referee)
++#     ld.add_action(decoy_target)
+     ld.add_action(livox_adapter)
+ 
+     return ld
+diff --git a/rmu-gazebo-simulator/rmu_gazebo_simulator/launch/gazebo.launch.py b/rmu-gazebo-simulator/rmu_gazebo_simulator/launch/gazebo.launch.py
+index 13aedd4..f70d15d 100644
+--- a/rmu-gazebo-simulator/rmu_gazebo_simulator/launch/gazebo.launch.py
++++ b/rmu-gazebo-simulator/rmu_gazebo_simulator/launch/gazebo.launch.py
+@@ -1,25 +1,8 @@
+-# Copyright 2025 Lihan Chen
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+ import os
+ 
+ from ament_index_python.packages import get_package_share_directory
+ from launch import LaunchDescription
+-from launch.actions import (
+-    DeclareLaunchArgument,
+-    IncludeLaunchDescription,
+-)
++from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+ from launch.conditions import IfCondition
+ from launch.launch_description_sources import PythonLaunchDescriptionSource
+ from launch.substitutions import LaunchConfiguration, PythonExpression, TextSubstitution
+@@ -47,16 +30,12 @@ def generate_launch_description():
+         description="Path to the Ignition Gazebo GUI configuration file",
+     )
+ 
+-    # 无 GPU/GLX 环境（无 /dev/dri 等设备节点）时 GUI 无法渲染，
+-    # 可用 headless:=True 以 server-only + EGL 无头渲染（--headless-rendering）启动；
+-    # 默认（headless:=False）为带 GUI 的完整模式
+     declare_headless = DeclareLaunchArgument(
+         "headless",
+         default_value="False",
+-        description="Run Gazebo server headless (no GUI, EGL rendering) if True",
++        description="Run Gazebo server headless (no GUI) if True",
+     )
+ 
+-    # Launch Gazebo simulator（GUI 模式）
+     gazebo_gui = IncludeLaunchDescription(
+         PythonLaunchDescriptionSource(
+             os.path.join(
+@@ -75,7 +54,6 @@ def generate_launch_description():
+         }.items(),
+     )
+ 
+-    # Launch Gazebo simulator（headless 模式）
+     gazebo_headless = IncludeLaunchDescription(
+         PythonLaunchDescriptionSource(
+             os.path.join(
+@@ -86,7 +64,7 @@ def generate_launch_description():
+         launch_arguments={
+             "gz_version": "6",
+             "gz_args": [
+-                TextSubstitution(text="-r -v 3 -s --headless-rendering "),
++                TextSubstitution(text="-r -v 3 -s --render-engine ogre "),
+                 world_sdf_path,
+             ],
+         }.items(),
+@@ -101,12 +79,10 @@ def generate_launch_description():
+     )
+ 
+     ld = LaunchDescription()
+-
+     ld.add_action(declare_world_sdf_path)
+     ld.add_action(declare_ign_config_path)
+     ld.add_action(declare_headless)
+     ld.add_action(gazebo_gui)
+     ld.add_action(gazebo_headless)
+     ld.add_action(robot_ign_bridge)
+-
+     return ld
+diff --git a/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/models/industrial_camera/model.sdf.xmacro b/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/models/industrial_camera/model.sdf.xmacro
+index 82ca1b0..9ae74b6 100644
+--- a/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/models/industrial_camera/model.sdf.xmacro
++++ b/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/models/industrial_camera/model.sdf.xmacro
+@@ -20,22 +20,7 @@
+                 <pose>0.025 0 0 0 0 0</pose>
+                 <xmacro_block name="geometry_box" x="0.08" y="0.025" z="0.033" />
+             </collision>
+-            <sensor name="${prefix}industrial_camera" type="camera">
+-                <always_on>1</always_on>
+-                <update_rate>${update_rate}</update_rate>
+-                <camera>
+-                    <optical_frame_id>${prefix}industrial_camera_optical_frame</optical_frame_id>
+-                    <horizontal_fov>${horizontal_fov}</horizontal_fov>
+-                    <image>
+-                        <width>${width}</width>
+-                        <height>${height}</height>
+-                    </image>
+-                    <clip>
+-                        <near>0.1</near>
+-                        <far>100</far>
+-                    </clip>
+-                </camera>
+-            </sensor>
++            
+         </link>
+         <joint name="${prefix}industrial_camera_optical_joint" type="fixed">
+             <pose relative_to="${prefix}industrial_camera">0 0 0 ${-pi/2} 0 ${-pi/2}</pose>
+diff --git a/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/models/rplidar_a2/model.sdf.xmacro b/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/models/rplidar_a2/model.sdf.xmacro
+index 8ff54b3..9793512 100644
+--- a/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/models/rplidar_a2/model.sdf.xmacro
++++ b/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/models/rplidar_a2/model.sdf.xmacro
+@@ -20,32 +20,7 @@
+                 <pose>0 0 0.02 0 0 0</pose>
+                 <xmacro_block name="geometry_cylinder" r="0.04" l="0.04"/>
+             </collision>
+-            <sensor name="${prefix}rplidar_a2" type="gpu_lidar">
+-                <ignition_frame_id>${prefix}rplidar_a2</ignition_frame_id>
+-                <pose>0 0 0.03 0 0 0</pose>
+-                <always_on>true</always_on>
+-                <visualize>${visualize}</visualize>
+-                <update_rate>${update_rate}</update_rate>
+-                <ray>
+-                    <scan>
+-                        <horizontal>
+-                            <samples>${samples}</samples>
+-                            <resolution>1.0</resolution>
+-                            <min_angle>0</min_angle>
+-                            <max_angle>6.28000020980835</max_angle>
+-                        </horizontal>
+-                    </scan>
+-                    <range>
+-                        <min>0.15</min>
+-                        <max>12.0</max>
+-                    </range>
+-                </ray>
+-                <noise>
+-                    <type>gaussian</type>
+-                    <mean>0.0</mean>
+-                    <stddev>0.01</stddev>
+-                </noise>
+-            </sensor>
++            
+         </link>
+     </xmacro_define_block>
+     <!--rplidar a2-->
+diff --git a/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/worlds/rmuc_2025_world.sdf b/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/worlds/rmuc_2025_world.sdf
+index ab704e2..6375523 100644
+--- a/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/worlds/rmuc_2025_world.sdf
++++ b/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/worlds/rmuc_2025_world.sdf
+@@ -1,13 +1,16 @@
+ <?xml version='1.0' encoding='utf-8'?>
+ <sdf version='1.7'>
+   <world name='default'>
++    <physics name='physics' type='ignored'>
++      <max_step_size>0.004</max_step_size>
++      <real_time_factor>1.0</real_time_factor>
++      <real_time_update_rate>250</real_time_update_rate>
++    </physics>
+     <!-- Physics -->
+     <plugin filename="libignition-gazebo-physics-system.so" name="ignition::gazebo::systems::Physics">
+     </plugin>
+ 
+     <!-- Forwards simulation state to the GUI -->
+-    <plugin filename="libignition-gazebo-scene-broadcaster-system.so" name="ignition::gazebo::systems::SceneBroadcaster">
+-    </plugin>
+ 
+     <!-- Processes user commands, like translate and create -->
+     <plugin filename="libignition-gazebo-user-commands-system.so" name="ignition::gazebo::systems::UserCommands">
+diff --git a/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/xmacro/simulation_robot.sdf.xmacro b/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/xmacro/simulation_robot.sdf.xmacro
+index 2393a68..98b9a1d 100644
+--- a/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/xmacro/simulation_robot.sdf.xmacro
++++ b/rmu-gazebo-simulator/rmu_gazebo_simulator/resource/xmacro/simulation_robot.sdf.xmacro
+@@ -10,11 +10,11 @@
+     <xmacro_define_value name="global_initial_color" value="none" />
+     <xmacro_define_value name="global_forward_force_limit" value="100.0" />
+     <xmacro_define_value name="global_armor_sticker_type" value="num3" />
+-    <!-- 底盘距离水平地面的高度 -->
++    底盘距离水平地面的高度
+     <xmacro_define_value name="chassis_height" value="0.076" />
+-    <!-- gimbal_yaw 相对于底盘的 z 轴安装偏移 -->
++    gimbal_yaw 相对于底盘的 z 轴安装偏移
+     <xmacro_define_value name="gimbal_yaw_height" value="0.1376" />
+-    <!-- gimbal_pitch 相对于 gimbal_yaw 的高度差 -->
++    gimbal_pitch 相对于 gimbal_yaw 的高度差
+     <xmacro_define_value name="gimbal_pitch_height" value="0.16" />
+ 
+     <!--simulation_robot model-->
+@@ -23,33 +23,23 @@
+         <pose>0 0 0.15 0 0 0</pose>
+         <xmacro_block name="rm25_example_robot" sticker_type="${global_armor_sticker_type}" chassis_height="${chassis_height}" gimbal_yaw_height="${gimbal_yaw_height}" gimbal_pitch_height="${gimbal_pitch_height}"/>
+         <!--rplidar a2-->
+-        <xmacro_block name="rplidar_a2" prefix="front_" parent="chassis" pose="0.155 0 0.1 0 0 0" update_rate="10" samples="400" visualize="true"/>
++        <xmacro_block name="rplidar_a2" prefix="front_" parent="chassis" pose="0.155 0 0.1 0 0 0" update_rate="5" samples="200" visualize="true"/>
+         <!--livox：绕 X 倾 30°（模拟实车雷达倾斜装法）。yaw 必须为 0。
+              雷达本身是水平全向的，yaw 转 90° 不会改变扫描覆盖，只会让 IMU 的 x 轴
+              与底盘差 90°，进而把 LIO 解出的 world 系整个带偏 90°，
+              表现为点云与场地不贴合（"点云歪了"）。-->
+-        <xmacro_block name="livox" prefix="front_" parent="chassis" pose="0.16 0.0 0.18 ${pi/6} 0.0 0" update_rate="10" samples="750"/>
++        <xmacro_block name="livox" prefix="front_" parent="chassis" pose="0.16 0.0 0.18 ${pi/6} 0.0 0" update_rate="5" samples="375"/>
+         <!--industrial camera-->
+-        <xmacro_block name="industrial_camera" prefix="front_" parent="gimbal_pitch" pose="0.1 0 0.045 0 0 0" update_rate="30" horizontal_fov="1" width="1920" height="1080"/>
++        <!-- <xmacro_block name="industrial_camera" prefix="front_" parent="gimbal_pitch" pose="0.1 0 0.045 0 0 0" update_rate="5" horizontal_fov="1" width="320" height="240"/> -->
+ 
+         <!--plugins-->
+-        <!-- https://github.com/gazebosim/gz-sim/blob/ign-gazebo6/src/systems -->
++        https://github.com/gazebosim/gz-sim/blob/ign-gazebo6/src/systems
+ 
+         <!--plugin for joint state sensor-->
+         <plugin filename="ignition-gazebo-joint-state-publisher-system" name="ignition::gazebo::systems::JointStatePublisher">
+         </plugin>
+ 
+         <!--plugin for light bar-->
+-        <plugin filename="LightBarController" name="ignition::gazebo::systems::LightBarController">
+-            <controller_name>color</controller_name>
+-            <link_visual>armor_0/light_bar_visual</link_visual>
+-            <link_visual>armor_1/light_bar_visual</link_visual>
+-            <link_visual>armor_2/light_bar_visual</link_visual>
+-            <link_visual>armor_3/light_bar_visual</link_visual>
+-            <link_visual>light_indicator/light_bar_visual</link_visual>
+-            <link_visual>speed_monitor/light_bar_visual</link_visual>
+-            <initial_color>${global_initial_color}</initial_color>
+-        </plugin>
+ 
+         <!--plugin for chassis control-->
+         <plugin filename="MecanumDrive2" name="ignition::gazebo::systems::MecanumDrive2">

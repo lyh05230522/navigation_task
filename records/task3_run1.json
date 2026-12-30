@@ -1,0 +1,77 @@
+{
+  "goal_frame": "map",
+  "measured_frame": "gimbal_yaw",
+  "route_result": "COMPLETED",
+  "failure_index": null,
+  "elapsed_total_s": 497.148,
+  "waypoints": [
+    {
+      "index": 0,
+      "target_xyyaw": [
+        1.5,
+        0.0,
+        0.0
+      ],
+      "stop_pose": [
+        1.4271592928865973,
+        0.0031723912524654063,
+        0.0010609589936132762
+      ],
+      "position_error_m": 0.0729,
+      "yaw_error_rad": 0.0011,
+      "elapsed_s": 118.832,
+      "result": "SUCCEEDED"
+    },
+    {
+      "index": 1,
+      "target_xyyaw": [
+        5.0,
+        0.0,
+        0.0
+      ],
+      "stop_pose": [
+        4.947543384822834,
+        -0.020743021453334426,
+        0.001102927656381825
+      ],
+      "position_error_m": 0.0564,
+      "yaw_error_rad": 0.0011,
+      "elapsed_s": 77.217,
+      "result": "SUCCEEDED"
+    },
+    {
+      "index": 2,
+      "target_xyyaw": [
+        5.0,
+        -2.0,
+        0.0
+      ],
+      "stop_pose": [
+        4.964096569570555,
+        -1.8626521558646902,
+        0.0005987696479366538
+      ],
+      "position_error_m": 0.142,
+      "yaw_error_rad": 0.0006,
+      "elapsed_s": 148.999,
+      "result": "SUCCEEDED"
+    },
+    {
+      "index": 3,
+      "target_xyyaw": [
+        2.0,
+        -2.0,
+        0.0
+      ],
+      "stop_pose": [
+        1.9949713801446483,
+        -2.1442862810704155,
+        -0.0005684093190187122
+      ],
+      "position_error_m": 0.1444,
+      "yaw_error_rad": 0.0006,
+      "elapsed_s": 152.097,
+      "result": "SUCCEEDED"
+    }
+  ]
+}
