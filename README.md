@@ -1,5 +1,9 @@
 # 仿真导航任务（SMBU rmuc_2025）
 
+> **提交人：周媛（学号：2607260147）**
+>
+> 说明：由于当前网络无法访问 GitHub，本仓库暂使用同学的 GitHub 账号代为上传；本仓库内容与提交作者均为本人（周媛），未改动同学账号中的其他仓库或资料。
+
 本仓库完成 `git-alphabet/tasks` 的 `navigation/navigation.md` 三项任务：任务一单点导航、任务二停发非核心 TF、任务三路点导航。任务脚本与配置结构参考 `dyy7968/navigation`，并针对当前环境更新后的 SMBU 仿真 fork（`rmu_gazebo_simulator` / `gz2livox` / `imu_leveler`）做了适配。
 
 ## 1. 环境与版本
