@@ -28,7 +28,7 @@
 ### 2.1 新增内容
 
 - `config/task_config.yaml`：地图、出生位姿、初始定位先验、坐标系、容差、超时、任务一目标、任务三路点和 TF 停发清单。
-- 任务脚本：`send_goal.py`、`follow_waypoints.py`、`export_tf.py`、`wait_for_localization.py`、`seed_initial_pose.py`、`diagnose_topics.py`、`tf_utils.py`。
+- 任务脚本：`send_goal.py`、`follow_waypoints.py`、`export_tf.py`、`wait_for_localization.py`、`seed_initial_pose.py`、`diagnose_topics.py`、`check_map_goal.py`、`tf_utils.py`。
 - 会话脚本：`run_task1_session.sh`、`run_task2_after_tf.sh`、`run_task3_session.sh`、`start_sim.sh`、`start_nav.sh`、`stop_stack.sh`。
 - 记录与 TF 资料：`records/*.json`、`tf/before.txt`、`tf/after.txt`、`tf/before_marked.txt`、`tf/stop_list.md`、`tf/stop_camera_tf.patch`、模型快照。
 
@@ -211,7 +211,7 @@ tf_pruning:
 }
 ```
 
-目标点位于 `rmuc_2025.pgm` 的自由区域（目标像素值 254）；按 0.05 m 栅格计算，距最近占据单元约 1.08 m（机器人半径 0.2 m），满足“原仿真地图内空旷区域、与障碍物留出距离”的要求。
+目标点位于 `rmuc_2025.pgm` 的自由区域（目标像素值 254）；按 0.05 m 栅格计算，距最近占据单元约 1.08 m（机器人半径 0.2 m），满足“原仿真地图内空旷区域、与障碍物留出距离”的要求。复核：`python3 scripts/check_map_goal.py`（默认参数输出值 254、最近占据约 1.075 m）。
 
 ## 7. 任务二 TF 树与停发清单
 
