@@ -30,7 +30,7 @@
 - `config/task_config.yaml`：地图、出生位姿、初始定位先验、坐标系、容差、超时、任务一目标、任务三路点和 TF 停发清单。
 - 任务脚本：`send_goal.py`、`follow_waypoints.py`、`export_tf.py`、`wait_for_localization.py`、`seed_initial_pose.py`、`diagnose_topics.py`、`tf_utils.py`。
 - 会话脚本：`run_task1_session.sh`、`run_task2_after_tf.sh`、`run_task3_session.sh`、`start_sim.sh`、`start_nav.sh`、`stop_stack.sh`。
-- 记录与 TF 资料：`records/*.json`、`tf/before.txt`、`tf/after.txt`、`tf/stop_list.md`、`tf/stop_camera_tf.patch`、模型快照。
+- 记录与 TF 资料：`records/*.json`、`tf/before.txt`、`tf/after.txt`、`tf/before_marked.txt`、`tf/stop_list.md`、`tf/stop_camera_tf.patch`、模型快照。
 
 ### 2.2 仿真适配
 
@@ -211,6 +211,8 @@ tf_pruning:
 }
 ```
 
+目标点位于 `rmuc_2025.pgm` 的自由区域（目标像素值 254）；按 0.05 m 栅格计算，距最近占据单元约 1.08 m（机器人半径 0.2 m），满足“原仿真地图内空旷区域、与障碍物留出距离”的要求。
+
 ## 7. 任务二 TF 树与停发清单
 
 - 修改前：`tf/before.txt`（26 条边，含两条相机边）
@@ -218,6 +220,7 @@ tf_pruning:
 - 差异：`diff tf/before.txt tf/after.txt` 只删除下面两条边：
   - `gimbal_pitch -> front_industrial_camera static`
   - `front_industrial_camera -> front_industrial_camera_optical_frame static`
+- 已标出导航实际查询的变换：`tf/before_marked.txt`（`[QUERIED]` / `[NOT_QUERIED]`；查询链与各模块使用的坐标系见 `tf/stop_list.md`）
 - 停发清单与依据：`tf/stop_list.md`
 - 模型改动：`tf/stop_camera_tf.patch`、`tf/simulation_robot.before.sdf.xmacro`、`tf/simulation_robot.after.sdf.xmacro`
 
@@ -249,6 +252,8 @@ tf_pruning:
 
 任务三使用上游 Nav2 `waypoint_follower` 的 `/follow_waypoints` action；路线第一个路点靠近 map 起点，途中在 `(5,0)→(5,-2)→(2,-2)` 转弯。`stop_on_failure=true`；若某点失败/超时，客户端取消目标并向 `/cmd_vel` 发布零速度，记录 `route_result=PARTIAL` 与 `failure_index`，机器人在失败位置停止。
 
+**失败路径（代码已实现，本次主记录未触发）**：`follow_waypoints.py` 在某个路点超时或 `FollowWaypoints` 返回失败时，取消目标、向 `/cmd_vel` 发布零速度，并把该点记为 `TIMEOUT`/`FAILED`，记录其 `stop_pose`、`position_error_m`、`yaw_error_rad`、`elapsed_s`，整条路线标记 `route_result=PARTIAL`、`failure_index=<该点索引>`。本次 4/4 成功，主记录为 `COMPLETED`。
+
 ## 9. 样例输入与预期输出
 
 | 任务 | 样例输入 | 预期输出 |
@@ -259,8 +264,8 @@ tf_pruning:
 
 ## 10. 验收核对
 
-- 任务一：动作结果 `SUCCEEDED`；停止位置误差 0.1216 m ≤ 0.15 m，朝向误差 0.001 rad ≤ 0.35 rad；耗时 200.709 s ≤ 600 s。
-- 任务二：修改后 TF 树与停发清单一致（只少两条相机边）；再次到达同一目标点，误差 0.1245 m / 0.0009 rad ≤ 0.15 / 0.35；停发依据见 `tf/stop_list.md`。
+- 任务一：动作结果 `SUCCEEDED`；停止位置误差 0.1216 m ≤ 0.15 m，朝向误差 0.001 rad ≤ 0.35 rad；耗时 200.709 s ≤ 600 s；目标点在自由区域（`rmuc_2025.pgm` 值 254，距最近占据单元约 1.08 m）。
+- 任务二：修改后 TF 树与停发清单一致（只少两条相机边）；再次到达同一目标点，误差 0.1245 m / 0.0009 rad ≤ 0.15 / 0.35；TF 查询链已在 `tf/before_marked.txt` 标出；停发依据见 `tf/stop_list.md`。
 - 任务三：使用 SMBU 上游 Nav2 路点导航，按顺序 4/4 成功；逐点误差均在 0.15 m 内（最大 0.1444 m）；总耗时 497.148 s；`stop_on_failure` 与失败记录逻辑已实现。
 - 三项任务统一使用：`map` 目标系、`gimbal_yaw` 机器人测量系、0.15 m / 0.35 rad、600 s 单点超时。
 

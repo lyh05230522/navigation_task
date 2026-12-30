@@ -24,6 +24,17 @@ front_industrial_camera -> front_industrial_camera_optical_frame static
 gimbal_pitch -> front_industrial_camera static
 ```
 
+## 导航实际查询的变换（已在 before 树中标出）
+
+修改前 TF 树中实际被导航查询的边已在 `before_marked.txt` 中用 `[QUERIED]` 标出，其余为 `[NOT_QUERIED]`。查询链为：
+
+- `map -> odom`（small_gicp/initialpose）
+- `odom -> base_footprint`（sensor_scan_generation，定位输出）
+- `base_footprint -> chassis -> gimbal_yaw_odom -> gimbal_pitch_odom -> gimbal_yaw`（robot_state_publisher；Nav2 的 robot_base_frame 为 `gimbal_yaw`）
+- `chassis -> front_mid360`（Point-LIO / loam_interface / sensor_scan_generation 的 lidar_frame）
+
+未查询的边包括：两条相机边、`chassis -> front_rplidar_a2`、armor/light_indicator/speed_monitor/wheels、`gimbal_yaw -> gimbal_pitch`、`gimbal_yaw -> gimbal_yaw_fake`（fake_vel_transform 发布，但导航使用 `gimbal_yaw`，不查询该 fake 系）。
+
 ## 导航实际查询的坐标系
 
 | 模块 | 使用的坐标系 / 话题 |
